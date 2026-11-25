@@ -1,0 +1,223 @@
+$ gfa-to-pairwise-paf paths.gfa --reference GRCh38#0
+exit 0
+stdout:
+HG01109#1#ctgA	70	0	50	+	GRCh38#0#chrA	59	0	49	45	53	255	cg:Z:10=1X5=3D8=4I22=
+HG01109#1#ctgA	70	50	70	+	GRCh38#0#chrA	59	39	59	20	20	255	cg:Z:20=
+HG01123#1#ctgB	23	0	10	+	GRCh38#0#chrA	59	0	10	10	10	255	cg:Z:10=
+HG01123#1#ctgB	23	10	19	-	GRCh38#0#chrA	59	16	33	9	17	255	cg:Z:3=8D6=
+HG01123#1#ctgB	23	19	23	+	GRCh38#0#chrA	59	55	59	4	4	255	cg:Z:4=
+HG00097#1#ctgC	10	0	10	+	GRCh38#0#chrA	59	0	10	10	10	255	cg:Z:10=
+stderr:
+GRCh38#0#chrA: 10 steps, 59 bp; Ns
+HG01109#1: 1 walks, 9 anchors -> 2 chains, 65 bp =, 73 columns
+HG01123#1: 1 walks, 4 anchors -> 3 chains, 23 bp =, 31 columns
+HG00097#1: 1 walks, 1 anchors -> 1 chains, 10 bp =, 10 columns
+11 nodes, 10 GRCh38#0 steps on 1 walks; N MB in Ns (N MB/s)
+HG00097.1.chrom.sizes:
+ctgC	10
+HG01109.1.chrom.sizes:
+ctgA	70
+HG01123.1.chrom.sizes:
+ctgB	23
+
+$ gfa-to-pairwise-paf paths.gfa --reference GRCh38
+exit 0
+stdout:
+HG01109#1#ctgA	70	0	50	+	GRCh38#0#chrA	59	0	49	45	53	255	cg:Z:10=1X5=3D8=4I22=
+HG01109#1#ctgA	70	50	70	+	GRCh38#0#chrA	59	39	59	20	20	255	cg:Z:20=
+HG01123#1#ctgB	23	0	10	+	GRCh38#0#chrA	59	0	10	10	10	255	cg:Z:10=
+HG01123#1#ctgB	23	10	19	-	GRCh38#0#chrA	59	16	33	9	17	255	cg:Z:3=8D6=
+HG01123#1#ctgB	23	19	23	+	GRCh38#0#chrA	59	55	59	4	4	255	cg:Z:4=
+HG00097#1#ctgC	10	0	10	+	GRCh38#0#chrA	59	0	10	10	10	255	cg:Z:10=
+stderr:
+GRCh38#0#chrA: 10 steps, 59 bp; Ns
+HG01109#1: 1 walks, 9 anchors -> 2 chains, 65 bp =, 73 columns
+HG01123#1: 1 walks, 4 anchors -> 3 chains, 23 bp =, 31 columns
+HG00097#1: 1 walks, 1 anchors -> 1 chains, 10 bp =, 10 columns
+11 nodes, 10 GRCh38#0 steps on 1 walks; N MB in Ns (N MB/s)
+HG00097.1.chrom.sizes:
+ctgC	10
+HG01109.1.chrom.sizes:
+ctgA	70
+HG01123.1.chrom.sizes:
+ctgB	23
+
+$ gfa-to-pairwise-paf paths.gfa --reference GRCh38 --no-x
+exit 0
+stdout:
+HG01109#1#ctgA	70	0	50	+	GRCh38#0#chrA	59	0	49	45	54	255	cg:Z:10=1I1D5=3D8=4I22=
+HG01109#1#ctgA	70	50	70	+	GRCh38#0#chrA	59	39	59	20	20	255	cg:Z:20=
+HG01123#1#ctgB	23	0	10	+	GRCh38#0#chrA	59	0	10	10	10	255	cg:Z:10=
+HG01123#1#ctgB	23	10	19	-	GRCh38#0#chrA	59	16	33	9	17	255	cg:Z:3=8D6=
+HG01123#1#ctgB	23	19	23	+	GRCh38#0#chrA	59	55	59	4	4	255	cg:Z:4=
+HG00097#1#ctgC	10	0	10	+	GRCh38#0#chrA	59	0	10	10	10	255	cg:Z:10=
+stderr:
+GRCh38#0#chrA: 10 steps, 59 bp; Ns
+HG01109#1: 1 walks, 9 anchors -> 2 chains, 65 bp =, 74 columns
+HG01123#1: 1 walks, 4 anchors -> 3 chains, 23 bp =, 31 columns
+HG00097#1: 1 walks, 1 anchors -> 1 chains, 10 bp =, 10 columns
+11 nodes, 10 GRCh38#0 steps on 1 walks; N MB in Ns (N MB/s)
+HG00097.1.chrom.sizes:
+ctgC	10
+HG01109.1.chrom.sizes:
+ctgA	70
+HG01123.1.chrom.sizes:
+ctgB	23
+
+$ gfa-to-pairwise-paf paths.gfa --reference GRCh38 --max-gap 2
+exit 0
+stdout:
+HG01109#1#ctgA	70	0	16	+	GRCh38#0#chrA	59	0	16	15	16	255	cg:Z:10=1X5=
+HG01109#1#ctgA	70	16	24	+	GRCh38#0#chrA	59	19	27	8	8	255	cg:Z:8=
+HG01109#1#ctgA	70	28	50	+	GRCh38#0#chrA	59	27	49	22	22	255	cg:Z:22=
+HG01109#1#ctgA	70	50	70	+	GRCh38#0#chrA	59	39	59	20	20	255	cg:Z:20=
+HG01123#1#ctgB	23	0	10	+	GRCh38#0#chrA	59	0	10	10	10	255	cg:Z:10=
+HG01123#1#ctgB	23	10	16	-	GRCh38#0#chrA	59	27	33	6	6	255	cg:Z:6=
+HG01123#1#ctgB	23	16	19	-	GRCh38#0#chrA	59	16	19	3	3	255	cg:Z:3=
+HG01123#1#ctgB	23	19	23	+	GRCh38#0#chrA	59	55	59	4	4	255	cg:Z:4=
+HG00097#1#ctgC	10	0	10	+	GRCh38#0#chrA	59	0	10	10	10	255	cg:Z:10=
+stderr:
+GRCh38#0#chrA: 10 steps, 59 bp; Ns
+HG01109#1: 1 walks, 9 anchors -> 4 chains, 65 bp =, 66 columns
+HG01123#1: 1 walks, 4 anchors -> 4 chains, 23 bp =, 23 columns
+HG00097#1: 1 walks, 1 anchors -> 1 chains, 10 bp =, 10 columns
+11 nodes, 10 GRCh38#0 steps on 1 walks; N MB in Ns (N MB/s)
+HG00097.1.chrom.sizes:
+ctgC	10
+HG01109.1.chrom.sizes:
+ctgA	70
+HG01123.1.chrom.sizes:
+ctgB	23
+
+$ gfa-to-pairwise-paf paths.gfa --reference GRCh38 --min-block 15 --queries HG01123#1
+exit 0
+stdout:
+HG01123#1#ctgB	23	10	19	-	GRCh38#0#chrA	59	16	33	9	17	255	cg:Z:3=8D6=
+stderr:
+GRCh38#0#chrA: 10 steps, 59 bp; Ns
+HG01123#1: 1 walks, 4 anchors -> 1 chains, 9 bp =, 17 columns
+11 nodes, 10 GRCh38#0 steps on 1 walks; N MB in Ns (N MB/s)
+HG01123.1.chrom.sizes:
+ctgB	23
+
+$ gfa-to-pairwise-paf paths.gfa --reference GRCh38 --hold-queries
+exit 0
+stdout:
+HG01109#1#ctgA	70	0	50	+	GRCh38#0#chrA	59	0	49	45	53	255	cg:Z:10=1X5=3D8=4I22=
+HG01109#1#ctgA	70	50	70	+	GRCh38#0#chrA	59	39	59	20	20	255	cg:Z:20=
+HG01123#1#ctgB	23	0	10	+	GRCh38#0#chrA	59	0	10	10	10	255	cg:Z:10=
+HG01123#1#ctgB	23	10	19	-	GRCh38#0#chrA	59	16	33	9	17	255	cg:Z:3=8D6=
+HG01123#1#ctgB	23	19	23	+	GRCh38#0#chrA	59	55	59	4	4	255	cg:Z:4=
+HG00097#1#ctgC	10	0	10	+	GRCh38#0#chrA	59	0	10	10	10	255	cg:Z:10=
+stderr:
+GRCh38#0#chrA: 10 steps, 59 bp; Ns
+HG01109#1: 1 walks, 9 anchors -> 2 chains, 65 bp =, 73 columns
+HG01123#1: 1 walks, 4 anchors -> 3 chains, 23 bp =, 31 columns
+HG00097#1: 1 walks, 1 anchors -> 1 chains, 10 bp =, 10 columns
+11 nodes, 10 GRCh38#0 steps on 1 walks; N MB in Ns (N MB/s)
+HG00097.1.chrom.sizes:
+ctgC	10
+HG01109.1.chrom.sizes:
+ctgA	70
+HG01123.1.chrom.sizes:
+ctgB	23
+
+$ gfa-to-pairwise-paf paths.gfa --reference CHM13
+exit 1
+stdout:
+stderr:
+no CHM13#0 walk in the input; is --reference right? (a bare sample means haplotype 0)
+
+$ gfa-to-pairwise-paf paths.gfa --reference GRCh38 --queries HG01109.1,,HG00097,nope#3
+exit 0
+stdout:
+HG01109#1#ctgA	70	0	50	+	GRCh38#0#chrA	59	0	49	45	53	255	cg:Z:10=1X5=3D8=4I22=
+HG01109#1#ctgA	70	50	70	+	GRCh38#0#chrA	59	39	59	20	20	255	cg:Z:20=
+stderr:
+GRCh38#0#chrA: 10 steps, 59 bp; Ns
+HG01109#1: 1 walks, 9 anchors -> 2 chains, 65 bp =, 73 columns
+11 nodes, 10 GRCh38#0 steps on 1 walks; N MB in Ns (N MB/s); no walks for HG00097#0,nope#3
+HG01109.1.chrom.sizes:
+ctgA	70
+
+$ gfa-to-pairwise-paf paths.gfa --reference HG01109#1
+exit 0
+stdout:
+HG01123#1#ctgB	23	0	10	+	HG01109#1#ctgA	70	0	10	10	10	255	cg:Z:10=
+HG01123#1#ctgB	23	10	16	-	HG01109#1#ctgA	70	28	34	6	6	255	cg:Z:6=
+HG01123#1#ctgB	23	19	23	+	HG01109#1#ctgA	70	66	70	4	4	255	cg:Z:4=
+HG00097#1#ctgC	10	0	10	+	HG01109#1#ctgA	70	0	10	10	10	255	cg:Z:10=
+GRCh38#0#chrA	59	0	59	+	HG01109#1#ctgA	70	0	70	55	73	255	cg:Z:10=1X5=3I8=4D22=10D10=
+stderr:
+HG01109#1#ctgA: 11 steps, 70 bp; Ns
+HG01123#1: 1 walks, 3 anchors -> 3 chains, 20 bp =, 20 columns
+HG00097#1: 1 walks, 1 anchors -> 1 chains, 10 bp =, 10 columns
+GRCh38#0: 1 walks, 8 anchors -> 1 chains, 55 bp =, 73 columns
+11 nodes, 11 HG01109#1 steps on 1 walks; N MB in Ns (N MB/s)
+GRCh38.0.chrom.sizes:
+chrA	59
+HG00097.1.chrom.sizes:
+ctgC	10
+HG01123.1.chrom.sizes:
+ctgB	23
+
+$ gfa-to-pairwise-paf paths.gfa --reference HG01123#1 --no-x --max-gap 0
+exit 0
+stdout:
+HG00097#1#ctgC	10	0	10	+	HG01123#1#ctgB	23	0	10	10	10	255	cg:Z:10=
+GRCh38#0#chrA	59	0	10	+	HG01123#1#ctgB	23	0	10	10	10	255	cg:Z:10=
+GRCh38#0#chrA	59	16	19	-	HG01123#1#ctgB	23	16	19	3	3	255	cg:Z:3=
+GRCh38#0#chrA	59	27	33	-	HG01123#1#ctgB	23	10	16	6	6	255	cg:Z:6=
+GRCh38#0#chrA	59	55	59	+	HG01123#1#ctgB	23	19	23	4	4	255	cg:Z:4=
+HG01109#1#ctgA	70	0	10	+	HG01123#1#ctgB	23	0	10	10	10	255	cg:Z:10=
+HG01109#1#ctgA	70	28	34	-	HG01123#1#ctgB	23	10	16	6	6	255	cg:Z:6=
+HG01109#1#ctgA	70	66	70	+	HG01123#1#ctgB	23	19	23	4	4	255	cg:Z:4=
+stderr:
+HG01123#1#ctgB: 4 steps, 23 bp; Ns
+HG00097#1: 1 walks, 1 anchors -> 1 chains, 10 bp =, 10 columns
+GRCh38#0: 1 walks, 4 anchors -> 4 chains, 23 bp =, 23 columns
+HG01109#1: 1 walks, 3 anchors -> 3 chains, 20 bp =, 20 columns
+11 nodes, 4 HG01123#1 steps on 1 walks; N MB in Ns (N MB/s)
+GRCh38.0.chrom.sizes:
+chrA	59
+HG00097.1.chrom.sizes:
+ctgC	10
+HG01109.1.chrom.sizes:
+ctgA	70
+
+$ gfa-to-pairwise-paf paths.gfa --ref GRCh38 --max-g=-1
+exit 0
+stdout:
+HG01109#1#ctgA	70	0	10	+	GRCh38#0#chrA	59	0	10	10	10	255	cg:Z:10=
+HG01109#1#ctgA	70	11	16	+	GRCh38#0#chrA	59	11	16	5	5	255	cg:Z:5=
+HG01109#1#ctgA	70	16	24	+	GRCh38#0#chrA	59	19	27	8	8	255	cg:Z:8=
+HG01109#1#ctgA	70	28	34	+	GRCh38#0#chrA	59	27	33	6	6	255	cg:Z:6=
+HG01109#1#ctgA	70	34	50	+	GRCh38#0#chrA	59	33	49	16	16	255	cg:Z:16=
+HG01109#1#ctgA	70	50	60	+	GRCh38#0#chrA	59	39	49	10	10	255	cg:Z:10=
+HG01109#1#ctgA	70	60	66	+	GRCh38#0#chrA	59	33	39	6	6	255	cg:Z:6=
+HG01109#1#ctgA	70	66	70	+	GRCh38#0#chrA	59	55	59	4	4	255	cg:Z:4=
+HG01123#1#ctgB	23	0	10	+	GRCh38#0#chrA	59	0	10	10	10	255	cg:Z:10=
+HG01123#1#ctgB	23	10	16	-	GRCh38#0#chrA	59	27	33	6	6	255	cg:Z:6=
+HG01123#1#ctgB	23	16	19	-	GRCh38#0#chrA	59	16	19	3	3	255	cg:Z:3=
+HG01123#1#ctgB	23	19	23	+	GRCh38#0#chrA	59	55	59	4	4	255	cg:Z:4=
+HG00097#1#ctgC	10	0	10	+	GRCh38#0#chrA	59	0	10	10	10	255	cg:Z:10=
+stderr:
+GRCh38#0#chrA: 10 steps, 59 bp; Ns
+HG01109#1: 1 walks, 9 anchors -> 8 chains, 65 bp =, 65 columns
+HG01123#1: 1 walks, 4 anchors -> 4 chains, 23 bp =, 23 columns
+HG00097#1: 1 walks, 1 anchors -> 1 chains, 10 bp =, 10 columns
+11 nodes, 10 GRCh38#0 steps on 1 walks; N MB in Ns (N MB/s)
+HG00097.1.chrom.sizes:
+ctgC	10
+HG01109.1.chrom.sizes:
+ctgA	70
+HG01123.1.chrom.sizes:
+ctgB	23
+
+$ gfa-to-pairwise-paf paths.gfa --reference GRCh38 --queries=
+exit 0
+stdout:
+stderr:
+GRCh38#0#chrA: 10 steps, 59 bp; Ns
+11 nodes, 10 GRCh38#0 steps on 1 walks; N MB in Ns (N MB/s)
+
