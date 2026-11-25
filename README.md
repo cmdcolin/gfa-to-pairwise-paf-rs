@@ -5,10 +5,11 @@ record per chain of graph nodes a query haplotype shares with a reference path.
 It needs no HAL, no MAF and no projection through the reference, and it reads
 minigraph-cactus and pggb output alike (W or P paths, gzip accepted).
 
-This is a Rust port of the Python
-[gfa-to-pairwise-paf](https://github.com/cmdcolin/gfa-to-pairwise-paf) v1.0.0.
-The flags are the same, and the PAF, the chrom.sizes files and stderr match the
-Python tool's byte for byte; `scripts/parity.sh` runs both and compares.
+`gfa-to-pairwise-paf` began as a Rust port of the Python
+[gfa-to-pairwise-paf](https://github.com/cmdcolin/gfa-to-pairwise-paf) v1.0.0
+and takes the same flags. Development continues here, so the two tools' output
+differs on the inputs listed under [Paths](#paths) and
+[Line order](#line-order).
 
 ## Install
 
@@ -155,17 +156,58 @@ sequences are never kept, only their lengths. stderr reports progress per
 reference walk, then per query the walks read, anchors, chains, `=` bp and total
 columns.
 
+### How close the rows are to a direct alignment
+
+Every `=` base is identical in the two sequences, because both paths pass
+through the same node. Which rows the converter writes depends on how the graph
+was built. We compared its rows with `minimap2 -cx asm20` on the same pair of
+sequences, counting the query bases both tools place and how many of those
+they place on the same reference base:
+
+| Graph                                                       | Rows, converter / minimap2 | Same reference base |
+| ----------------------------------------------------------- | -------------------------- | ------------------- |
+| Maize minigraph-cactus, 450 kb, query against the reference | 1 to 6 / 2 to 11           | 99 to 99.6%         |
+| The same graph, two haplotypes that are not the reference   | 6 / 13                     | 99.9%               |
+| pggb, C4 and LPA tandem repeats                             | 8 to 89 / 1                | 74 to 99%           |
+
+- **A minigraph-cactus graph against its reference** is the case the converter
+  handles best. The reference visits each node once, and the rows are longer
+  than minimap2's.
+- **Two haplotypes that are not the reference** share fewer nodes than their
+  sequences have in common. On the maize pair the converter placed 66% of the
+  query in `=` runs and minimap2 placed 80%.
+- **A graph that merges the copies of a repeat**, as pggb does, has nodes the
+  reference visits once per copy. A chain ends at each query node that the
+  reference has in another copy, so one alignment arrives as many short rows,
+  some of them on the other copy. `--min-block` drops the shortest.
+
 ### Paths
 
 A W line is `sample hap contig start end walk`, and a contig may arrive as
 several W lines with different starts (minigraph-cactus writes one per unclipped
-stretch). A P line's name is read as PanSN `sample#hap#contig` when it has two
-`#`; otherwise the whole name is both sample and contig, haplotype 0.
+stretch).
+
+A P line's name is read as PanSN `sample#hap#contig`. A name with one `#` is
+`sample#contig` on haplotype 0, and a name with no `#` is both sample and
+contig, haplotype 0. A piece of a longer path keeps its place: the `[100-200]`
+or `[100]` that vg appends and the `:100-200` that odgi and pggb append are
+read as a 0-based start and removed from the contig name.
+
+When no path matches `--reference`, the error lists the first sample#hap names
+in the file.
 
 ### Line order
 
-S lines may follow W lines, as when minigraph-cactus writes one chromosome's S,
-L and W lines after another's. A query walk arriving before any reference walk
+An S line has to come before the walks that visit its segment, and the
+converter stops with a message when one comes later. One chromosome's S, L and
+W lines may follow another's, as minigraph-cactus writes them. Lines may end in
+LF or CRLF.
+
+Segments named with integers are stored by id, in memory proportional to the
+range of ids, when the ids are within a few times the segment count of each
+other. Other names go through a hash table, which is slower per step.
+
+A query walk arriving before any reference walk
 waits until the end; one arriving after is aligned at once. That is right unless
 a later reference walk visits a node the query walked as private, and the
 converter stops with a message if one does. `--hold-queries` holds every query
@@ -193,13 +235,15 @@ it to other cores.
 
 ```bash
 cargo test
-scripts/parity-fixtures.sh path/to/gfa_to_pairwise_paf.py target/release/gfa-to-pairwise-paf
 ```
 
 The fixture is a graph small enough to work every row out by hand: a SNP, an
 indel each way, an inversion, a contig in two W pieces, and a node the reference
-visits twice. The tests are the Python tool's, assertion for assertion, and CI
-runs every fixture under every flag set through both converters.
+visits twice. `tests/golden.rs` also runs every fixture under every flag set and
+compares stdout, stderr, the exit code and the chrom.sizes files with
+`tests/golden/`. After a change that is meant to alter the output,
+`UPDATE_GOLDEN=1 cargo test --test golden` rewrites those files, and their diff
+shows what changed.
 
 ## See also
 
@@ -215,4 +259,4 @@ Tutorials on [jbrowse.org](https://jbrowse.org/jb2/docs/tutorials/)
 
 ## License
 
-Apache 2.0, as the Python tool.
+Apache 2.0.

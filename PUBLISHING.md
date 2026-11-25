@@ -12,7 +12,7 @@ git push origin main
 Nobody pushes a tag. The [Release workflow](.github/workflows/release.yml) sees
 that `v1.0.3` has no GitHub release yet and
 
-1. runs the tests and the byte-parity check against the Python tool,
+1. runs the tests,
 2. builds the Linux x86_64 and macOS arm64 binaries,
 3. publishes the crate to crates.io,
 4. creates the `v1.0.3` tag and the GitHub release, with the binaries attached.
@@ -23,8 +23,7 @@ that `v1.0.3` has no GitHub release yet and
 generated notes the release page lets you edit.
 
 Only `Cargo.toml` and `Cargo.lock` carry the crate's version. The `v1.0.0` in
-the README and in `push.yml` is the Python tool's version that CI checks parity
-against.
+the README is the version of the Python tool this one was ported from.
 
 ## When a run fails
 
