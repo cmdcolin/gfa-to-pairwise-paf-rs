@@ -1,5 +1,6 @@
 mod align;
 mod cli;
+mod names;
 mod nodes;
 mod reference;
 
@@ -14,10 +15,11 @@ use flate2::read::MultiGzDecoder;
 
 use align::{Converter, QueryWalk, Settings};
 use cli::Args;
-use nodes::{Nodes, parse_int};
+use nodes::Nodes;
 use reference::Reference;
 
 const PAF_MAPQ: u32 = 255;
+const NAMES_SHOWN: usize = 8;
 
 struct Held {
     name: Vec<u8>,
@@ -27,7 +29,20 @@ struct Held {
     steps: Vec<i32>,
 }
 
-fn open_input(path: Option<&str>) -> Result<Box<dyn BufRead>, String> {
+struct PathName {
+    name: Vec<u8>,
+    contig: Vec<u8>,
+    start: i64,
+}
+
+pub fn parse_int(text: &[u8]) -> Result<i64, String> {
+    std::str::from_utf8(text)
+        .ok()
+        .and_then(|text| text.parse().ok())
+        .ok_or_else(|| format!("not an integer: {:?}", String::from_utf8_lossy(text)))
+}
+
+fn open_input(path: Option<&str>) -> Result<BufReader<Box<dyn Read>>, String> {
     let mut raw: Box<dyn Read> = match path {
         None | Some("-") => Box::new(io::stdin()),
         Some(path) => Box::new(File::open(path).map_err(|e| format!("{path}: {e}"))?),
@@ -39,25 +54,19 @@ fn open_input(path: Option<&str>) -> Result<Box<dyn BufRead>, String> {
         .map_err(|e| e.to_string())?;
     let gzipped = magic == [0x1f, 0x8b];
     let stream = io::Cursor::new(magic).chain(raw);
-    Ok(if gzipped {
-        Box::new(BufReader::with_capacity(
-            1 << 20,
-            MultiGzDecoder::new(stream),
-        ))
+    let stream: Box<dyn Read> = if gzipped {
+        Box::new(MultiGzDecoder::new(stream))
     } else {
-        Box::new(BufReader::with_capacity(1 << 20, stream))
-    })
+        Box::new(stream)
+    };
+    Ok(BufReader::with_capacity(1 << 20, stream))
 }
 
-fn find(line: &[u8], byte: u8, from: usize) -> Option<usize> {
-    line.get(from..)?
-        .iter()
-        .position(|&b| b == byte)
-        .map(|n| from + n)
-}
-
-fn field_tab(line: &[u8], from: usize) -> Result<usize, String> {
-    find(line, b'\t', from).ok_or_else(|| {
+fn next_field<'a>(
+    fields: &mut impl Iterator<Item = &'a [u8]>,
+    line: &[u8],
+) -> Result<&'a [u8], String> {
+    fields.next().ok_or_else(|| {
         format!(
             "too few fields: {}",
             String::from_utf8_lossy(&line[..line.len().min(80)])
@@ -69,45 +78,65 @@ fn bound(text: &[u8]) -> Result<i64, String> {
     if text == b"*" { Ok(0) } else { parse_int(text) }
 }
 
-fn segment_length(line: &[u8], tab1: usize) -> Result<u32, String> {
-    let end = find(line, b'\t', tab1 + 1).unwrap_or(line.len() - 1) as i64;
-    let mut length = end - tab1 as i64 - 1;
-    if length == 1 && line[tab1 + 1] == b'*' {
-        length = line_length_tag(line);
-    }
-    u32::try_from(length).map_err(|_| {
-        format!(
-            "segment {} has length {length}",
-            String::from_utf8_lossy(&line[2..tab1])
-        )
-    })
-}
-
-fn line_length_tag(line: &[u8]) -> i64 {
-    let mut from = 0;
-    while let Some(at) = line[from..]
-        .windows(6)
-        .position(|w| w == b"\tLN:i:")
-        .map(|n| from + n + 6)
-    {
-        let digits = line[at..].iter().take_while(|b| b.is_ascii_digit()).count();
-        if digits > 0 {
-            return parse_int(&line[at..at + digits]).unwrap_or(i64::MAX);
-        }
-        from = at;
-    }
-    0
-}
-
-fn path_name_parts(name: &[u8]) -> (Vec<u8>, Vec<u8>) {
-    let fields: Vec<_> = name.split(|&b| b == b'#').collect();
-    if fields.len() >= 3 {
-        (
-            [fields[0], b"#", fields[1]].concat(),
-            fields[2..].join(&b'#'),
-        )
+fn segment_length<'a>(
+    name: &[u8],
+    sequence: &[u8],
+    mut tags: impl Iterator<Item = &'a [u8]>,
+) -> Result<usize, String> {
+    if sequence == b"*" {
+        let length = tags
+            .find_map(|tag| tag.strip_prefix(b"LN:i:"))
+            .map_or(Ok(0), parse_int)?;
+        usize::try_from(length).map_err(|_| {
+            format!(
+                "segment {} has length {length}",
+                String::from_utf8_lossy(name)
+            )
+        })
     } else {
-        ([name, b"#0"].concat(), name.to_vec())
+        Ok(sequence.len())
+    }
+}
+
+fn digits(text: &[u8]) -> bool {
+    !text.is_empty() && text.iter().all(u8::is_ascii_digit)
+}
+
+// A piece of a longer path carries where it starts: vg writes `chr1[100-200]`
+// or `chr1[100]`, odgi and pggb `chr1:100-200`, both counting from 0.
+fn subrange(name: &[u8]) -> Option<(&[u8], i64)> {
+    let split = |at: usize| (&name[..at], &name[at + 1..]);
+    let bracketed = name
+        .strip_suffix(b"]")
+        .and_then(|inner| inner.iter().rposition(|&b| b == b'['))
+        .map(split)
+        .map(|(contig, range)| (contig, &range[..range.len() - 1]));
+    let coloned = name
+        .iter()
+        .rposition(|&b| b == b':')
+        .map(split)
+        .filter(|(_, range)| range.contains(&b'-'));
+    let (contig, range) = bracketed.or(coloned)?;
+    let mut bounds = range.splitn(2, |&b| b == b'-');
+    let start = bounds.next().filter(|start| digits(start))?;
+    (!contig.is_empty() && bounds.next().is_none_or(digits))
+        .then(|| parse_int(start).ok().map(|start| (contig, start)))?
+}
+
+// PanSN `sample#hap#contig`; `sample#contig` is haplotype 0, and any other
+// name is both sample and contig.
+fn path_name(text: &[u8]) -> PathName {
+    let (whole, start) = subrange(text).unwrap_or((text, 0));
+    let fields: Vec<_> = whole.splitn(3, |&b| b == b'#').collect();
+    let (name, contig) = match fields[..] {
+        [sample, hap, contig] => ([sample, b"#", hap].concat(), contig),
+        [sample, contig] => ([sample, b"#0"].concat(), contig),
+        _ => ([whole, b"#0"].concat(), whole),
+    };
+    PathName {
+        name,
+        contig: contig.to_vec(),
+        start,
     }
 }
 
@@ -115,9 +144,9 @@ fn read_contig_lengths(path: Option<&str>) -> Result<HashMap<Vec<u8>, i64>, Stri
     let mut lengths = HashMap::new();
     if let Some(path) = path {
         let text = fs::read(path).map_err(|e| format!("{path}: {e}"))?;
-        for line in text.split_inclusive(|&b| b == b'\n') {
+        for line in text.split(|&b| b == b'\n') {
             let mut fields = line
-                .split(|b| b" \t\n\r\x0b\x0c".contains(b))
+                .split(u8::is_ascii_whitespace)
                 .filter(|f| !f.is_empty());
             if let (Some(name), Some(length)) = (fields.next(), fields.next()) {
                 lengths.insert(name.to_vec(), parse_int(length)?);
@@ -127,6 +156,19 @@ fn read_contig_lengths(path: Option<&str>) -> Result<HashMap<Vec<u8>, i64>, Stri
     Ok(lengths)
 }
 
+fn contig_length(
+    lengths: &HashMap<Vec<u8>, i64>,
+    full: &[u8],
+    contig: &[u8],
+    fallback: i64,
+) -> i64 {
+    lengths
+        .get(full)
+        .or_else(|| lengths.get(contig))
+        .copied()
+        .unwrap_or(fallback)
+}
+
 struct Run {
     args: Args,
     started: Instant,
@@ -134,17 +176,17 @@ struct Run {
     reference: Reference,
     converter: Converter,
     wanted: Option<HashSet<Vec<u8>>>,
+    seen: Vec<Vec<u8>>,
     held: Vec<Held>,
     steps: Vec<i32>,
 }
 
 impl Run {
     fn walk(&mut self, name: Vec<u8>, contig: &[u8], start: i64, end: i64) -> Result<(), String> {
-        let lengths = &self.nodes.lengths;
         if name == self.args.reference {
             let late = self
                 .reference
-                .index_walk(contig, start, &self.steps, lengths)?;
+                .index_walk(contig, start, &self.steps, &self.nodes)?;
             let walk = self.reference.walks.last().unwrap();
             eprintln!(
                 "{}#{}: {} steps, {} bp; {:.0}s",
@@ -178,51 +220,48 @@ impl Run {
                 end,
                 steps: &self.steps,
             };
-            self.converter.align(&mut self.reference, lengths, walk)?;
+            self.converter
+                .align(&mut self.reference, &self.nodes, walk)?;
         }
         Ok(())
     }
 
-    fn wants(&self, name: &[u8]) -> bool {
+    fn wants(&mut self, name: &[u8]) -> bool {
+        if self.seen.len() < NAMES_SHOWN && !self.seen.iter().any(|seen| seen == name) {
+            self.seen.push(name.to_vec());
+        }
         name == self.args.reference.as_slice()
             || self.wanted.as_ref().is_none_or(|w| w.contains(name))
     }
 
     fn line(&mut self, line: &[u8]) -> Result<(), String> {
-        match line[0] {
-            b'S' => {
-                let tab1 = field_tab(line, 2)?;
-                let length = segment_length(line, tab1)?;
-                self.nodes.add(&line[2..tab1], length)?;
+        let mut fields = line.split(|&b| b == b'\t');
+        match fields.next() {
+            Some(b"S") => {
+                let name = next_field(&mut fields, line)?;
+                let sequence = next_field(&mut fields, line)?;
+                self.nodes
+                    .add(name, segment_length(name, sequence, fields)?)?;
             }
-            b'W' => {
-                let tab1 = field_tab(line, 2)?;
-                let tab2 = field_tab(line, tab1 + 1)?;
-                let name = [&line[2..tab1], b"#", &line[tab1 + 1..tab2]].concat();
+            Some(b"W") => {
+                let sample = next_field(&mut fields, line)?;
+                let hap = next_field(&mut fields, line)?;
+                let name = [sample, b"#", hap].concat();
                 if self.wants(&name) {
-                    let rest = &line[tab2 + 1..];
-                    let rest = &rest
-                        [..rest.len() - rest.iter().rev().take_while(|&&b| b == b'\n').count()];
-                    let fields: Vec<_> = rest.splitn(5, |&b| b == b'\t').collect();
-                    if fields.len() < 4 {
-                        return Err(format!(
-                            "W line for {} has too few fields",
-                            String::from_utf8_lossy(&name)
-                        ));
-                    }
-                    let (start, end) = (bound(fields[1])?, bound(fields[2])?);
-                    self.nodes.walk_steps(fields[3], &mut self.steps)?;
-                    self.walk(name, fields[0], start, end)?;
+                    let contig = next_field(&mut fields, line)?;
+                    let start = bound(next_field(&mut fields, line)?)?;
+                    let end = bound(next_field(&mut fields, line)?)?;
+                    self.nodes
+                        .walk_steps(next_field(&mut fields, line)?, &mut self.steps)?;
+                    self.walk(name, contig, start, end)?;
                 }
             }
-            b'P' => {
-                let tab1 = field_tab(line, 2)?;
-                let (name, contig) = path_name_parts(&line[2..tab1]);
-                if self.wants(&name) {
-                    let end = find(line, b'\t', tab1 + 1).unwrap_or(line.len() - 1);
-                    let path = line.get(tab1 + 1..end).unwrap_or_default();
-                    self.nodes.path_steps(path, &mut self.steps)?;
-                    self.walk(name, &contig, 0, 0)?;
+            Some(b"P") => {
+                let path = path_name(next_field(&mut fields, line)?);
+                if self.wants(&path.name) {
+                    self.nodes
+                        .path_steps(next_field(&mut fields, line)?, &mut self.steps)?;
+                    self.walk(path.name, &path.contig, path.start, 0)?;
                 }
             }
             _ => {}
@@ -236,21 +275,19 @@ impl Run {
         contig_lengths: &HashMap<Vec<u8>, i64>,
     ) -> io::Result<()> {
         let reference = &self.args.reference;
-        let lookup = |full: &[u8], contig: &[u8], fallback: i64| {
-            contig_lengths
-                .get(full)
-                .or_else(|| contig_lengths.get(contig))
-                .copied()
-                .unwrap_or(fallback)
-        };
         for query in &self.converter.queries {
             for contig in &query.contigs {
                 let qname = [&query.name[..], b"#", &contig.name].concat();
-                let qlen = lookup(&qname, &contig.name, contig.length);
+                let qlen = contig_length(contig_lengths, &qname, &contig.name, contig.length);
                 for row in &contig.rows {
                     let ref_contig = &self.reference.contigs[row.contig];
                     let tname = [&reference[..], b"#", ref_contig].concat();
-                    let tlen = lookup(&tname, ref_contig, self.reference.lengths[row.contig]);
+                    let tlen = contig_length(
+                        contig_lengths,
+                        &tname,
+                        ref_contig,
+                        self.reference.lengths[row.contig],
+                    );
                     out.write_all(&qname)?;
                     write!(
                         out,
@@ -322,12 +359,10 @@ impl Run {
                 .iter()
                 .map(|contig| {
                     let full = [&query.name[..], b"#", &contig.name].concat();
-                    let size = contig_lengths
-                        .get(&full)
-                        .or_else(|| contig_lengths.get(&contig.name))
-                        .copied()
-                        .unwrap_or(contig.length);
-                    (contig.name.as_slice(), size)
+                    (
+                        contig.name.as_slice(),
+                        contig_length(contig_lengths, &full, &contig.name, contig.length),
+                    )
                 })
                 .collect();
             sizes.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
@@ -359,9 +394,10 @@ fn run(args: Args) -> Result<(), String> {
         args,
         started,
         nodes: Nodes::new(),
-        reference: Reference::new(),
+        reference: Reference::default(),
         converter: Converter::new(settings),
         wanted,
+        seen: Vec::new(),
         held: Vec::new(),
         steps: Vec::new(),
     };
@@ -376,12 +412,35 @@ fn run(args: Args) -> Result<(), String> {
             break;
         }
         consumed += n as u64;
-        run.line(&line)?;
+        let end = line
+            .iter()
+            .rposition(|b| !matches!(b, b'\n' | b'\r'))
+            .map_or(0, |last| last + 1);
+        run.line(&line[..end])?;
     }
     let reference_name = String::from_utf8_lossy(&run.args.reference).into_owned();
     if run.reference.walks.is_empty() {
+        let seen: Vec<_> = run
+            .seen
+            .iter()
+            .map(|name| String::from_utf8_lossy(name))
+            .collect();
         return Err(format!(
-            "no {reference_name} walk in the input; is --reference right? (a bare sample means haplotype 0)"
+            "no {reference_name} walk in the input; is --reference right? (a bare sample means \
+             haplotype 0){}",
+            if seen.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "\nthe input's paths {}: {}",
+                    if seen.len() < NAMES_SHOWN {
+                        "are"
+                    } else {
+                        "start with"
+                    },
+                    seen.join(", ")
+                )
+            }
         ));
     }
     for held in std::mem::take(&mut run.held) {
@@ -392,8 +451,7 @@ fn run(args: Args) -> Result<(), String> {
             end: held.end,
             steps: &held.steps,
         };
-        run.converter
-            .align(&mut run.reference, &run.nodes.lengths, walk)?;
+        run.converter.align(&mut run.reference, &run.nodes, walk)?;
     }
     let stdout = io::stdout();
     run.write_paf(

@@ -1,7 +1,7 @@
 use std::env;
 use std::process;
 
-use crate::nodes::parse_int;
+use crate::parse_int;
 
 pub struct Args {
     pub gfa: Option<String>,

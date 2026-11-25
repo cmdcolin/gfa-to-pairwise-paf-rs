@@ -1,6 +1,6 @@
-use std::collections::HashMap;
-
-use crate::reference::{NODE_EXTRA, Reference, node_of};
+use crate::names::Names;
+use crate::nodes::{Nodes, Visit};
+use crate::reference::{NODE_EXTRA, Reference};
 
 const MATCH: u8 = b'=';
 const MISMATCH: u8 = b'X';
@@ -47,7 +47,7 @@ pub struct Query {
     pub matches: i64,
     pub columns: i64,
     pub contigs: Vec<QueryContig>,
-    contig_ids: HashMap<Vec<u8>, usize>,
+    contig_ids: Names,
 }
 
 struct Chain {
@@ -61,9 +61,26 @@ struct Chain {
 }
 
 fn add_run(runs: &mut Vec<(i64, u8)>, length: i64, op: u8) {
-    match runs.last_mut() {
-        Some(last) if last.1 == op => last.0 += length,
-        _ => runs.push((length, op)),
+    if length != 0 {
+        match runs.last_mut() {
+            Some(last) if last.1 == op => last.0 += length,
+            _ => runs.push((length, op)),
+        }
+    }
+}
+
+fn add_gap(runs: &mut Vec<(i64, u8)>, qgap: i64, rgap: i64, pair_x: bool) {
+    let paired = if pair_x { qgap.min(rgap) } else { 0 };
+    add_run(runs, paired, MISMATCH);
+    add_run(runs, qgap - paired, INSERTION);
+    add_run(runs, rgap - paired, DELETION);
+}
+
+fn packed_after(last: i64, edge: i64, step4: i64) -> i64 {
+    if last == edge {
+        -1
+    } else {
+        ((last + 1) << 2) + step4
     }
 }
 
@@ -77,21 +94,20 @@ impl Query {
             matches: 0,
             columns: 0,
             contigs: Vec::new(),
-            contig_ids: HashMap::new(),
+            contig_ids: Names::default(),
         }
     }
 
     fn contig(&mut self, name: &[u8]) -> usize {
-        if let Some(&id) = self.contig_ids.get(name) {
-            return id;
+        let id = self.contig_ids.id(name);
+        if id.new {
+            self.contigs.push(QueryContig {
+                name: name.to_vec(),
+                rows: Vec::new(),
+                length: 0,
+            });
         }
-        self.contig_ids.insert(name.to_vec(), self.contigs.len());
-        self.contigs.push(QueryContig {
-            name: name.to_vec(),
-            rows: Vec::new(),
-            length: 0,
-        });
-        self.contigs.len() - 1
+        id.id
     }
 
     fn emit(&mut self, contig: usize, chain: Chain, qend: i64, tmoving: i64, min_block: i64) {
@@ -134,7 +150,7 @@ impl Query {
 pub struct Converter {
     pub settings: Settings,
     pub queries: Vec<Query>,
-    query_ids: HashMap<Vec<u8>, usize>,
+    query_ids: Names,
 }
 
 impl Converter {
@@ -142,35 +158,30 @@ impl Converter {
         Converter {
             settings,
             queries: Vec::new(),
-            query_ids: HashMap::new(),
+            query_ids: Names::default(),
         }
     }
 
     pub fn has_query(&self, name: &[u8]) -> bool {
-        self.query_ids.contains_key(name)
+        self.query_ids.contains(name)
     }
 
     pub fn align(
         &mut self,
         reference: &mut Reference,
-        lengths: &[u32],
+        nodes: &Nodes,
         walk: QueryWalk,
     ) -> Result<(), String> {
-        let id = match self.query_ids.get(walk.name) {
-            Some(&id) => id,
-            None => {
-                self.query_ids
-                    .insert(walk.name.to_vec(), self.queries.len());
-                self.queries.push(Query::new(walk.name.to_vec()));
-                self.queries.len() - 1
-            }
-        };
-        let query = &mut self.queries[id];
+        let id = self.query_ids.id(walk.name);
+        if id.new {
+            self.queries.push(Query::new(walk.name.to_vec()));
+        }
+        let query = &mut self.queries[id.id];
         let contig = query.contig(walk.contig);
         let walked = align_walk(
             &self.settings,
             reference,
-            lengths,
+            nodes,
             query,
             contig,
             walk.start,
@@ -188,13 +199,13 @@ impl Converter {
 fn align_walk(
     settings: &Settings,
     reference: &mut Reference,
-    lengths: &[u32],
+    nodes: &Nodes,
     query: &mut Query,
     contig: usize,
     start: i64,
     steps: &[i32],
 ) -> Result<i64, String> {
-    reference.grow(lengths.len());
+    reference.grow(nodes.len());
     let Settings {
         max_gap,
         min_block,
@@ -211,9 +222,8 @@ fn align_walk(
     let mut step4: i64 = 4;
     let mut edge: i64 = 0;
     for &step in steps {
-        let node = node_of(step, lengths.len())?;
+        let Visit { node, length } = nodes.visit(step)?;
         let reversed = step < 0;
-        let length = i64::from(lengths[node]);
         let p = reference.pos[node];
         if p == 0 {
             reference.visited[node] = 1;
@@ -258,35 +268,12 @@ fn align_walk(
                     t - tmoving
                 };
                 if qgap <= max_gap && rgap <= max_gap {
-                    let runs = &mut open.runs;
-                    if pair_x {
-                        let x = qgap.min(rgap);
-                        if x != 0 {
-                            add_run(runs, x, MISMATCH);
-                        }
-                        if qgap > x {
-                            add_run(runs, qgap - x, INSERTION);
-                        }
-                        if rgap > x {
-                            add_run(runs, rgap - x, DELETION);
-                        }
-                    } else {
-                        if qgap != 0 {
-                            add_run(runs, qgap, INSERTION);
-                        }
-                        if rgap != 0 {
-                            add_run(runs, rgap, DELETION);
-                        }
-                    }
-                    add_run(runs, length, MATCH);
+                    add_gap(&mut open.runs, qgap, rgap, pair_x);
+                    add_run(&mut open.runs, length, MATCH);
                     last = rank;
                     qend = q + length;
                     tmoving = if flipped { t } else { t + length };
-                    expect = if last == edge {
-                        -1
-                    } else {
-                        ((last + 1) << 2) + step4
-                    };
+                    expect = packed_after(last, edge, step4);
                 } else {
                     chosen = None;
                 }
@@ -318,11 +305,7 @@ fn align_walk(
             } else {
                 walk.hi as i64 - 1
             };
-            expect = if last == edge {
-                -1
-            } else {
-                ((last + 1) << 2) + step4
-            };
+            expect = packed_after(last, edge, step4);
         }
         q += length;
     }

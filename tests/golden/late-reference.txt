@@ -72,6 +72,7 @@ exit 1
 stdout:
 stderr:
 no CHM13#0 walk in the input; is --reference right? (a bare sample means haplotype 0)
+the input's paths are: GRCh38#0, HG01109#1, HG01123#1, HG00097#1
 
 $ gfa-to-pairwise-paf late-reference.gfa --reference GRCh38 --queries HG01109.1,,HG00097,nope#3
 exit 1

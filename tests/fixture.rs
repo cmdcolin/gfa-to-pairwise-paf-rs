@@ -1,6 +1,5 @@
-// Every row worked out by hand over a graph small enough to check on paper,
-// ported assertion for assertion from the Python tool's tests. Nothing
-// downstream of the converter would catch a flipped chain's coordinates and
+// Every row worked out by hand over a graph small enough to check on paper.
+// Nothing downstream of the converter would catch a flipped chain's coordinates and
 // CIGAR direction, or where a chain breaks, so these pin each one.
 //
 // GRCh38 chrA walks 1 2 4 5 6 7 8 9 8 10 (59 bp; node 8 twice, at 33 and 49).
@@ -441,4 +440,71 @@ fn wrong_reference_fails() {
     let run = convert(WITH_WALKS, &["--reference", "CHM13"]);
     assert_ne!(run.code, 0);
     assert!(run.stderr.contains("no CHM13#0 walk in the input"));
+}
+
+const TWO_NODES: &str = "S\t1\tACGTACGTAC\nS\t2\tGGGGG\n";
+
+fn only_row(gfa: &str, args: &[&str]) -> Row {
+    let run = convert(gfa, args);
+    succeeded(&run);
+    let mut rows = paf_rows(&run.stdout);
+    assert_eq!(rows.len(), 1, "{}", run.stdout);
+    rows.remove(0)
+}
+
+#[test]
+fn line_endings_do_not_change_lengths() {
+    let unix = format!("{TWO_NODES}P\tr#0#c\t1+,2+\t*\nP\tq#0#c\t1+,2+\t*\n");
+    let expected = identical("q#0#c", 15, 0, 15, "+", 0, 15)
+        .into_iter()
+        .map(|field| field.replace("GRCh38#0#chrA", "r#0#c").replace("59", "15"))
+        .collect::<Row>();
+    assert_eq!(only_row(&unix, &["--reference", "r"]), expected);
+    assert_eq!(
+        only_row(&unix.replace('\n', "\r\n"), &["--reference", "r"]),
+        expected
+    );
+    let bare_last_line = format!("{TWO_NODES}P\tr#0#c\t1+,2+\nP\tq#0#c\t1+,2+");
+    assert_eq!(only_row(&bare_last_line, &["--reference", "r"]), expected);
+}
+
+#[test]
+fn s_line_after_the_walk_that_needs_it() {
+    let late =
+        "S\t1\tACGTACGTAC\nS\t3\tTT\nP\tr#0#c\t1+,2+,3+\t*\nP\tq#0#c\t1+,2+,3+\t*\nS\t2\tGGGGG\n";
+    let run = convert(late, &["--reference", "r"]);
+    assert_ne!(run.code, 0);
+    assert!(
+        run.stderr
+            .contains("segment 2, whose S line is missing or comes after the walk"),
+        "{}",
+        run.stderr
+    );
+}
+
+#[test]
+fn path_pieces_keep_their_offsets() {
+    for (reference, query) in [
+        ("r#0#c[1000-1015]", "q#c:200-215"),
+        ("r#0#c[1000]", "q#0#c:200-215"),
+    ] {
+        let gfa = format!("{TWO_NODES}P\t{reference}\t1+,2+\t*\nP\t{query}\t1+,2+\t*\n");
+        assert_eq!(
+            only_row(&gfa, &["--reference", "r"]),
+            row![
+                "q#0#c", 215, 200, 215, "+", "r#0#c", 1015, 1000, 1015, 15, 15, 255, "cg:Z:15="
+            ]
+        );
+    }
+}
+
+#[test]
+fn wrong_reference_lists_the_paths() {
+    let run = convert(WITH_PATHS, &["--reference", "CHM13"]);
+    assert!(
+        run.stderr
+            .contains("the input's paths are: GRCh38#0, HG01109#1, HG01123#1, HG00097#1"),
+        "{}",
+        run.stderr
+    );
 }

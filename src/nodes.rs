@@ -1,46 +1,94 @@
 use std::collections::HashMap;
 
 const MAX_NODES: usize = 1 << 31;
+const UNDEFINED: u32 = u32::MAX;
+const SLACK: usize = 1 << 16;
 
+// A segment's slot is its integer id less `base` while the ids stay within a
+// window a few times the segment count; any other name moves every later
+// lookup to `index`, and slots already handed out keep their meaning.
 pub struct Nodes {
-    pub lengths: Vec<u32>,
+    lengths: Vec<u32>,
+    base: Option<usize>,
     index: Option<HashMap<Vec<u8>, u32>>,
-    pub count: u64,
+    reach: usize,
+    pub count: usize,
+}
+
+#[derive(Debug)]
+pub struct Visit {
+    pub node: usize,
+    pub length: i64,
 }
 
 impl Nodes {
     pub fn new() -> Self {
         Nodes {
-            lengths: vec![0],
+            lengths: vec![UNDEFINED],
+            base: None,
             index: None,
+            reach: 0,
             count: 0,
         }
     }
 
-    pub fn add(&mut self, name: &[u8], length: u32) -> Result<(), String> {
+    pub fn len(&self) -> usize {
+        self.lengths.len()
+    }
+
+    pub fn add(&mut self, name: &[u8], length: usize) -> Result<(), String> {
+        let length = u32::try_from(length)
+            .ok()
+            .filter(|&length| length != UNDEFINED)
+            .ok_or_else(|| {
+                format!(
+                    "segment {} has length {length}",
+                    String::from_utf8_lossy(name)
+                )
+            })?;
         self.count += 1;
-        if self.index.is_none() && is_dense_id(name) {
-            let node = parse_int(name)? as usize;
-            if node >= MAX_NODES {
+        match self.window_slot(name) {
+            Some(slot) => {
+                if slot >= self.lengths.len() {
+                    self.lengths.resize(slot + 1, UNDEFINED);
+                }
+                self.lengths[slot] = length;
+                Ok(())
+            }
+            None => self.add_indexed(name, length),
+        }
+    }
+
+    fn window_slot(&mut self, name: &[u8]) -> Option<usize> {
+        let id = integer_id(name).filter(|_| self.index.is_none())?;
+        let base = *self.base.get_or_insert(id.saturating_sub(SLACK));
+        id.checked_sub(base)
+            .filter(|&slot| slot > 0 && slot < 4 * self.count + SLACK)
+    }
+
+    fn add_indexed(&mut self, name: &[u8], length: u32) -> Result<(), String> {
+        if self.index.is_none() {
+            if self.reach >= self.lengths.len() {
                 return Err(format!(
-                    "segment id {} is past 2^31",
+                    "a walk visits a segment before its S line, and segment {} is outside the \
+                     run of integer ids before it; move the S lines ahead of the walks",
                     String::from_utf8_lossy(name)
                 ));
             }
-            if node >= self.lengths.len() {
-                self.lengths.resize(node + 1, 0);
-            }
-            self.lengths[node] = length;
-            return Ok(());
+            let base = self.base.unwrap_or(0);
+            self.index = Some(
+                self.lengths
+                    .iter()
+                    .enumerate()
+                    .filter(|&(_, &length)| length != UNDEFINED)
+                    .map(|(slot, _)| ((slot + base).to_string().into_bytes(), slot as u32))
+                    .collect(),
+            );
         }
         let lengths = &mut self.lengths;
-        let index = self.index.get_or_insert_with(|| {
-            (1..lengths.len())
-                .map(|i| (i.to_string().into_bytes(), i as u32))
-                .collect()
-        });
+        let index = self.index.as_mut().unwrap();
         match index.get(name) {
-            Some(&node) => lengths[node as usize] = length,
+            Some(&slot) => lengths[slot as usize] = length,
             None => {
                 if lengths.len() >= MAX_NODES {
                     return Err("more than 2^31 segments".to_string());
@@ -52,170 +100,143 @@ impl Nodes {
         Ok(())
     }
 
-    pub fn walk_steps(&self, walk: &[u8], steps: &mut Vec<i32>) -> Result<(), String> {
+    fn step(&mut self, name: &[u8], reversed: bool) -> Result<i32, String> {
+        let slot = match &self.index {
+            Some(index) => index.get(name).map(|&slot| slot as usize),
+            None => self
+                .base
+                .and_then(|base| integer_id(name)?.checked_sub(base))
+                .filter(|&slot| slot > 0),
+        }
+        .ok_or_else(|| {
+            format!(
+                "a walk visits segment {}, which no S line before it defines",
+                String::from_utf8_lossy(name)
+            )
+        })?;
+        self.reach = self.reach.max(slot);
+        Ok(if reversed {
+            -(slot as i32)
+        } else {
+            slot as i32
+        })
+    }
+
+    pub fn walk_steps(&mut self, walk: &[u8], steps: &mut Vec<i32>) -> Result<(), String> {
         steps.clear();
-        let is_sep = |b: &u8| *b == b'>' || *b == b'<';
-        let Some(mut at) = walk.iter().position(is_sep) else {
-            return Ok(());
-        };
-        while at < walk.len() {
-            let reversed = walk[at] == b'<';
-            let start = at + 1;
-            let end = walk[start..]
-                .iter()
-                .position(is_sep)
-                .map_or(walk.len(), |n| start + n);
-            let token = &walk[start..end];
-            match &self.index {
-                None => steps.push(dense_step(token, reversed)?),
-                Some(index) if !token.is_empty() => {
-                    let node = lookup(index, token)?;
-                    steps.push(if reversed { -node } else { node });
-                }
-                Some(_) => {}
-            }
-            at = end;
+        let is_separator = |b: &u8| *b == b'>' || *b == b'<';
+        let mut rest = &walk[walk.iter().position(is_separator).unwrap_or(walk.len())..];
+        while let Some((&separator, tail)) = rest.split_first() {
+            let end = tail.iter().position(is_separator).unwrap_or(tail.len());
+            steps.push(self.step(&tail[..end], separator == b'<')?);
+            rest = &tail[end..];
         }
         Ok(())
     }
 
-    pub fn path_steps(&self, path: &[u8], steps: &mut Vec<i32>) -> Result<(), String> {
+    pub fn path_steps(&mut self, path: &[u8], steps: &mut Vec<i32>) -> Result<(), String> {
         steps.clear();
         for token in path.split(|&b| b == b',') {
-            let forward = token.last() == Some(&b'+');
-            let name = &token[..token.len().saturating_sub(1)];
-            let step = match &self.index {
-                None => {
-                    let value = parse_int(name)?;
-                    to_step(if forward { value } else { -value })?
-                }
-                Some(index) => {
-                    let node = lookup(index, name)?;
-                    if forward { node } else { -node }
-                }
-            };
+            let step = match token.split_last() {
+                Some((b'+', name)) => self.step(name, false),
+                Some((b'-', name)) => self.step(name, true),
+                _ => Err(format!(
+                    "path step {:?} does not end in + or -",
+                    String::from_utf8_lossy(token)
+                )),
+            }?;
             steps.push(step);
         }
         Ok(())
     }
-}
 
-fn is_dense_id(name: &[u8]) -> bool {
-    !name.is_empty() && name[0] != b'0' && name.iter().all(u8::is_ascii_digit)
-}
-
-fn lookup(index: &HashMap<Vec<u8>, u32>, name: &[u8]) -> Result<i32, String> {
-    index.get(name).map(|&node| node as i32).ok_or_else(|| {
-        format!(
-            "a walk visits segment {}, which no S line before it defines",
-            String::from_utf8_lossy(name)
-        )
-    })
-}
-
-fn to_step(value: i64) -> Result<i32, String> {
-    i32::try_from(value).map_err(|_| format!("segment id {value} does not fit 32 bits"))
-}
-
-fn dense_step(token: &[u8], reversed: bool) -> Result<i32, String> {
-    if !token.is_empty() && token.len() < 10 && token.iter().all(u8::is_ascii_digit) {
-        let value = token
-            .iter()
-            .fold(0i32, |n, &b| n * 10 + i32::from(b - b'0'));
-        return Ok(if reversed { -value } else { value });
-    }
-    let value = if reversed {
-        parse_int(&[b"-", token].concat())?
-    } else {
-        parse_int(token)?
-    };
-    to_step(value)
-}
-
-// Python's int() over bytes: surrounding ASCII whitespace, a sign, and
-// underscores between digits.
-pub fn parse_int(text: &[u8]) -> Result<i64, String> {
-    let invalid = || {
-        format!(
-            "invalid literal for int() with base 10: {:?}",
-            String::from_utf8_lossy(text)
-        )
-    };
-    let space = |b: &u8| b" \t\n\r\x0b\x0c".contains(b);
-    let start = text.iter().position(|b| !space(b)).unwrap_or(text.len());
-    let end = text
-        .iter()
-        .rposition(|b| !space(b))
-        .map_or(start, |end| end + 1);
-    let trimmed = &text[start..end];
-    let (negative, digits) = match trimmed.first() {
-        Some(b'-') => (true, &trimmed[1..]),
-        Some(b'+') => (false, &trimmed[1..]),
-        _ => (false, trimmed),
-    };
-    if digits.first().is_none_or(|b| !b.is_ascii_digit()) || digits.last() == Some(&b'_') {
-        return Err(invalid());
-    }
-    let mut value: i64 = 0;
-    let mut underscore = false;
-    for &b in digits {
-        if b == b'_' {
-            if underscore {
-                return Err(invalid());
-            }
-            underscore = true;
-            continue;
+    pub fn visit(&self, step: i32) -> Result<Visit, String> {
+        let node = step.unsigned_abs() as usize;
+        match self.lengths.get(node) {
+            Some(&length) if length != UNDEFINED => Ok(Visit {
+                node,
+                length: i64::from(length),
+            }),
+            _ => Err(format!(
+                "a walk visits segment {}, whose S line is missing or comes after the walk",
+                self.base.map_or(node, |base| node + base)
+            )),
         }
-        if !b.is_ascii_digit() {
-            return Err(invalid());
-        }
-        underscore = false;
-        value = value
-            .checked_mul(10)
-            .and_then(|v| v.checked_add(i64::from(b - b'0')))
-            .ok_or_else(|| format!("{} does not fit 64 bits", String::from_utf8_lossy(text)))?;
     }
-    Ok(if negative { -value } else { value })
+}
+
+fn integer_id(name: &[u8]) -> Option<usize> {
+    (!name.is_empty() && name.len() < 10 && name[0] != b'0' && name.iter().all(u8::is_ascii_digit))
+        .then(|| {
+            name.iter()
+                .fold(0, |id, &b| id * 10 + usize::from(b - b'0'))
+        })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn nodes(segments: &[(&[u8], usize)]) -> Nodes {
+        let mut nodes = Nodes::new();
+        for &(name, length) in segments {
+            nodes.add(name, length).unwrap();
+        }
+        nodes
+    }
+
     #[test]
-    fn parse_int_follows_python() {
-        assert_eq!(parse_int(b"12"), Ok(12));
-        assert_eq!(parse_int(b" -1_000\r\n"), Ok(-1000));
-        assert_eq!(parse_int(b"+7"), Ok(7));
-        assert_eq!(parse_int(b"007"), Ok(7));
-        assert_eq!(parse_int(b"\x0b5\x0c"), Ok(5));
-        for bad in [
-            &b""[..],
-            b"-",
-            b"1__0",
-            b"_1",
-            b"1_",
-            b"1a",
-            b"--1",
-            b"\x0b",
-        ] {
-            assert!(parse_int(bad).is_err(), "{bad:?}");
+    fn integer_ids_then_names() {
+        let mut nodes = nodes(&[(b"1", 3), (b"2", 4), (b"4", 1)]);
+        let mut steps = Vec::new();
+        nodes.walk_steps(b">1<2>4", &mut steps).unwrap();
+        assert_eq!(steps, [1, -2, 4]);
+        assert!(nodes.visit(3).is_err());
+        nodes.add(b"s9", 2).unwrap();
+        nodes.walk_steps(b">s9<4>1", &mut steps).unwrap();
+        assert_eq!(steps, [5, -4, 1]);
+        assert_eq!(nodes.visit(-5).unwrap().length, 2);
+        for bad in [&b">s10"[..], b">3", b">>1", b">-4"] {
+            assert!(nodes.walk_steps(bad, &mut steps).is_err(), "{bad:?}");
         }
     }
 
     #[test]
-    fn walk_steps_dense_and_indexed() {
-        let mut nodes = Nodes::new();
-        for (name, length) in [(&b"1"[..], 3), (b"2", 4), (b"4", 1)] {
-            nodes.add(name, length).unwrap();
-        }
+    fn ids_far_from_zero_cost_no_memory() {
+        let mut high = nodes(&[(b"61717541", 3), (b"61717543", 4)]);
+        assert!(high.len() < 2 * SLACK);
         let mut steps = Vec::new();
-        nodes.walk_steps(b">1<2>-4", &mut steps).unwrap();
-        assert_eq!(steps, [1, -2, -4]);
-        nodes.add(b"s9", 2).unwrap();
-        nodes.walk_steps(b"x>s9<4>>1", &mut steps).unwrap();
-        assert_eq!(steps, [5, -4, 1]);
-        assert_eq!(nodes.lengths, [0, 3, 4, 0, 1, 2]);
-        assert!(nodes.walk_steps(b">s10", &mut steps).is_err());
+        high.path_steps(b"61717541+,61717543-", &mut steps).unwrap();
+        assert_eq!(high.visit(steps[1]).unwrap().length, 4);
+        assert!(high.path_steps(b"61717542+", &mut steps).is_ok());
+        assert!(
+            high.visit(steps[0])
+                .unwrap_err()
+                .contains("segment 61717542")
+        );
+
+        let scattered = nodes(&[(b"5", 1), (b"900000000", 2), (b"3", 3)]);
+        assert_eq!(scattered.len(), 8);
+    }
+
+    #[test]
+    fn a_walk_ahead_of_its_s_line() {
+        let mut nodes = nodes(&[(b"1", 3)]);
+        let mut steps = Vec::new();
+        nodes.walk_steps(b">1>2", &mut steps).unwrap();
+        assert!(nodes.visit(steps[1]).is_err());
+        nodes.add(b"2", 7).unwrap();
+        assert_eq!(nodes.visit(steps[1]).unwrap().length, 7);
+
+        nodes.walk_steps(b">9", &mut steps).unwrap();
+        assert!(nodes.add(b"named", 1).is_err());
+    }
+
+    #[test]
+    fn path_steps_need_an_orientation() {
+        let mut nodes = nodes(&[(b"1", 3)]);
+        let mut steps = Vec::new();
+        assert!(nodes.path_steps(b"1", &mut steps).is_err());
+        assert!(nodes.path_steps(b"", &mut steps).is_err());
     }
 }
