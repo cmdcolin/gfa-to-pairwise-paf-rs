@@ -125,7 +125,13 @@ impl Nodes {
     pub fn walk_steps(&mut self, walk: &[u8], steps: &mut Vec<i32>) -> Result<(), String> {
         steps.clear();
         let is_separator = |b: &u8| *b == b'>' || *b == b'<';
-        let mut rest = &walk[walk.iter().position(is_separator).unwrap_or(walk.len())..];
+        if walk.first().is_some_and(|b| !is_separator(b)) && walk != b"*" {
+            return Err(format!(
+                "walk {:?} does not start with > or <",
+                String::from_utf8_lossy(&walk[..walk.len().min(80)])
+            ));
+        }
+        let mut rest = if walk == b"*" { &[] } else { walk };
         while let Some((&separator, tail)) = rest.split_first() {
             let end = tail.iter().position(is_separator).unwrap_or(tail.len());
             steps.push(self.step(&tail[..end], separator == b'<')?);
@@ -230,6 +236,17 @@ mod tests {
 
         nodes.walk_steps(b">9", &mut steps).unwrap();
         assert!(nodes.add(b"named", 1).is_err());
+    }
+
+    #[test]
+    fn a_walk_starts_with_an_orientation() {
+        let mut nodes = nodes(&[(b"1", 3), (b"2", 4)]);
+        let mut steps = Vec::new();
+        for bad in [&b"1>2"[..], b"1", b"1,2"] {
+            assert!(nodes.walk_steps(bad, &mut steps).is_err(), "{bad:?}");
+        }
+        nodes.walk_steps(b"*", &mut steps).unwrap();
+        assert!(steps.is_empty());
     }
 
     #[test]
