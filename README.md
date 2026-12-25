@@ -196,6 +196,26 @@ read as a 0-based start and removed from the contig name.
 When no path matches `--reference`, the error lists the first sample#hap names
 in the file.
 
+### Overlaps
+
+The converter joins whole segments, so every link a parsed path or walk uses has
+to be `0M` or `*`, as minigraph-cactus, pggb, vg and Flye write them. SPAdes
+writes overlapping links (`55M`), and when the reference or a query steps over
+one, and no `L` line in the file is `0M`, the run stops with an error naming the
+`L` line and both segments. Tools that remove overlaps, such as
+[GetBlunted](https://github.com/vgteam/GetBlunted), do not carry the paths over.
+If only some queries use overlapping links, name the others with `--queries`.
+
+If the file also has `0M` links, the run goes on with a warning, because the same
+join may have a `0M` line of its own. A `P` line's overlap column counts only
+when no `L` line states an overlap and it has one entry per join, one fewer than
+the segments. `C` and `J` lines are not read.
+
+An `L` line may follow the paths that use it. The reference and held queries are
+still checked at the end of the file. A query already aligned by then is not, and
+if an overlapping `L` line came after one the run prints a warning;
+`--hold-queries` checks them all.
+
 ### Line order
 
 An S line has to come before the walks that visit its segment, and the

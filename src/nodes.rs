@@ -100,6 +100,18 @@ impl Nodes {
         Ok(())
     }
 
+    // The slot of a segment whose S line has been read.
+    pub fn slot(&self, name: &[u8]) -> Option<usize> {
+        let slot = match &self.index {
+            Some(index) => index.get(name).map(|&slot| slot as usize),
+            None => integer_id(name)?.checked_sub(self.base?),
+        }?;
+        self.lengths
+            .get(slot)
+            .filter(|&&length| length != UNDEFINED)
+            .map(|_| slot)
+    }
+
     fn step(&mut self, name: &[u8], reversed: bool) -> Result<i32, String> {
         let slot = match &self.index {
             Some(index) => index.get(name).map(|&slot| slot as usize),

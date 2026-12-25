@@ -508,3 +508,170 @@ fn wrong_reference_lists_the_paths() {
         run.stderr
     );
 }
+
+const OVERLAPPING: &str = "S\t1\tACGTACGTAC\nS\t2\tGGGGG\nS\t3\tTTTT\n";
+
+fn refused(gfa: &str, args: &[&str], expected: &str) {
+    let run = convert(gfa, args);
+    assert_eq!(run.code, 1, "{gfa}\n{}", run.stderr);
+    assert_eq!(run.stdout, "");
+    assert!(run.stderr.contains(expected), "{gfa}\n{}", run.stderr);
+}
+
+#[test]
+fn an_overlapping_join_stops_the_run() {
+    let paths = "P\tr#0#c\t1+,2+\t*\nP\tq#0#c\t1+,2+\t*\n";
+    let walks = "W\tr\t0\tc\t0\t*\t>1>2\nW\tq\t0\tc\t0\t*\t<2<1\n";
+    let named = "line 4: the L line from segment 1+ to segment 2+ overlaps them by 5M1I4M, and ";
+    for link in ["L\t1\t+\t2\t+\t5M1I4M", "L\t1\t+\t2\t+\t5M1I4M\tRC:i:3"] {
+        for uses in [paths, walks] {
+            let before = format!("{OVERLAPPING}{link}\n{uses}");
+            refused(&before, &["--reference", "r"], named);
+            refused(&before.replace('\n', "\r\n"), &["--reference", "r"], named);
+            let after = format!("{OVERLAPPING}{uses}{link}\n");
+            refused(&after, &["--reference", "r"], "overlaps them by 5M1I4M");
+            let held = ["--reference", "r", "--hold-queries"];
+            refused(&after, &held, "overlaps them by 5M1I4M");
+        }
+    }
+    // the same join read from the other side
+    let flipped = format!("{OVERLAPPING}L\t2\t-\t1\t-\t55M\n{paths}");
+    refused(&flipped, &["--reference", "r"], "r#0 on line 5 steps");
+    // links ahead of the segments they name
+    let early = format!("L\t1\t+\t2\t+\t55M\n{OVERLAPPING}{paths}");
+    refused(&early, &["--reference", "r"], "overlaps them by 55M");
+}
+
+#[test]
+fn a_p_line_overlap_counts_when_no_l_line_states_one() {
+    let gfa = format!("{OVERLAPPING}P\tr#0#c\t1+,2+,3-\t0M,3M\n");
+    let expected = "line 4: the P line overlaps segment 2+ and segment 3- by 3M";
+    refused(&gfa, &["--reference", "r"], expected);
+    let unstated = format!("{gfa}L\t2\t+\t3\t-\t*\n");
+    refused(&unstated, &["--reference", "r"], expected);
+}
+
+#[test]
+fn blunt_and_unused_joins_change_nothing() {
+    let paths = "P\tr#0#c\t1+,2+\t*\nP\tq#0#c\t1+,2+\t*\n";
+    let plain = convert(&format!("{OVERLAPPING}{paths}"), &["--reference", "r"]);
+    succeeded(&plain);
+    let mut inputs: Vec<String> = [
+        "L\t1\t+\t2\t+\t0M",
+        "L\t1\t+\t2\t+\t0M\tRC:i:3",
+        "L\t1\t+\t2\t+\t0M0I",
+        "L\t1\t+\t2\t+\t*",
+        "L\t1\t+\t2\t+\t",
+        "L\t1\t+\t2\t+",
+        // overlapping links that no path steps over
+        "L\t2\t+\t3\t+\t55M",
+        "L\t1\t-\t2\t+\t55M",
+        "C\t1\t+\t2\t+\t0\t5M",
+    ]
+    .iter()
+    .flat_map(|link| {
+        [
+            format!("{OVERLAPPING}{link}\n{paths}"),
+            format!("{OVERLAPPING}{paths}{link}\n"),
+        ]
+    })
+    .collect();
+    // segment lengths in the overlap column, as older vg writes them
+    let lengths = paths.replace('*', "10M,5M");
+    inputs.push(format!("{OVERLAPPING}{lengths}L\t1\t+\t2\t+\t0M\n"));
+    inputs.push(format!("{OVERLAPPING}{lengths}"));
+    // odgi's test graphs put other CIGARs there, over 0M links
+    let other = paths.replace('*', "7M");
+    inputs.push(format!("{OVERLAPPING}{other}L\t1\t+\t2\t+\t0M\n"));
+    for gfa in inputs {
+        let run = convert(&gfa, &["--reference", "r"]);
+        succeeded(&run);
+        assert_eq!(run.stdout, plain.stdout, "{gfa}");
+    }
+    // a query that --queries leaves out is never read
+    let unwanted = format!("{OVERLAPPING}L\t2\t+\t3\t+\t55M\n{paths}P\tz#0#c\t2+,3+\t*\n");
+    succeeded(&convert(&unwanted, &["--reference", "r", "--queries", "q"]));
+}
+
+// a held query may step to a segment whose S line comes after its path
+#[test]
+fn a_query_ahead_of_an_s_line_is_held() {
+    let [first, second] = ["S\t1\tACGTACGTAC\n", "S\t2\tGGGGG\n"];
+    let query = "P\tq#0#c\t1+,2+\t*\n";
+    let reference = "P\tr#0#c\t1+,2+\t*\n";
+    let run = convert(
+        &format!("{first}{query}{second}{reference}"),
+        &["--reference", "r"],
+    );
+    succeeded(&run);
+    let short = format!("{first}W\tr\t0\tc\t0\t10\t>1\nW\tq\t0\tc\t0\t15\t>1>2\n{second}");
+    succeeded(&convert(&short, &["--reference", "r", "--hold-queries"]));
+    let overlapping = format!("{first}{query}{second}{reference}L\t1\t+\t2\t+\t3M\n");
+    refused(&overlapping, &["--reference", "r"], "overlaps them by 3M");
+}
+
+#[test]
+fn links_after_the_paths_are_checked_exactly() {
+    let paths = "P\tr#0#c\t1+,2+,3+\t*\nP\tq#0#c\t1+,2+,3+\t*\n";
+    let plain = convert(&format!("{OVERLAPPING}{paths}"), &["--reference", "r"]);
+    // a hairpin and a skip between ends that the paths join by other links
+    for link in ["L\t1\t+\t1\t-\t3M", "L\t1\t+\t3\t+\t3M"] {
+        let gfa = format!("{OVERLAPPING}{paths}{link}\n");
+        let run = convert(&gfa, &["--reference", "r"]);
+        succeeded(&run);
+        assert_eq!(run.stdout, plain.stdout);
+        assert!(run.stderr.contains("warning: 1 overlapping L lines"));
+        let held = convert(&gfa, &["--reference", "r", "--hold-queries"]);
+        succeeded(&held);
+        assert!(!held.stderr.contains("warning"), "{}", held.stderr);
+    }
+}
+
+#[test]
+fn a_join_also_stated_blunt_runs() {
+    let paths = "P\tr#0#c\t1+,2+\t0M\nP\tq#0#c\t1+,2+\t0M\n";
+    let zero = "L\t1\t+\t2\t+\t0M\n";
+    let other = "L\t2\t-\t1\t-\t3M\n";
+    for gfa in [
+        format!("{OVERLAPPING}{zero}{other}{paths}"),
+        format!("{OVERLAPPING}{other}{zero}{paths}"),
+        format!("{OVERLAPPING}{other}{paths}{zero}"),
+        format!("{OVERLAPPING}{paths}{zero}{other}"),
+    ] {
+        let run = convert(&gfa, &["--reference", "r"]);
+        succeeded(&run);
+        assert!(
+            run.stderr.contains("also has 0M links"),
+            "{gfa}\n{}",
+            run.stderr
+        );
+    }
+}
+
+#[test]
+fn a_p_column_that_is_not_one_per_join_is_not_read() {
+    let reference = "P\tr#0#c\t1+,2+\t*\n";
+    for gfa in [
+        format!("{OVERLAPPING}P\tq#0#c\t1+,2+\t10M,5M,\n{reference}"),
+        "S\t1\tACGTACGTAC\nP\tq#0#c\t1+,2+\t10M,5M\nS\t2\tGGGGG\nP\tr#0#c\t1+,2+\t*\n".to_string(),
+    ] {
+        succeeded(&convert(&gfa, &["--reference", "r"]));
+    }
+}
+
+// links naming segments that never arrive are looked up again only when a new
+// segment has, not on every walk: that took half a minute on this input
+#[test]
+fn links_to_missing_segments_do_not_slow_every_walk() {
+    let mut gfa = OVERLAPPING.to_string();
+    for i in 0..20_000 {
+        gfa += &format!("L\tx{i}\t+\ty{i}\t+\t3M\n");
+    }
+    gfa += "W\tr\t0\tc\t0\t15\t>1>2\n";
+    for i in 0..50_000 {
+        gfa += &format!("W\tq\t0\tc{i}\t0\t15\t>1>2\n");
+    }
+    let started = std::time::Instant::now();
+    succeeded(&convert(&gfa, &["--reference", "r"]));
+    assert!(started.elapsed().as_secs() < 10, "{:?}", started.elapsed());
+}
