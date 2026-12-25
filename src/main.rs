@@ -2,7 +2,6 @@ mod align;
 mod cli;
 mod names;
 mod nodes;
-mod overlaps;
 mod reference;
 
 use std::collections::{HashMap, HashSet};
@@ -17,7 +16,6 @@ use flate2::read::MultiGzDecoder;
 use align::{Converter, QueryWalk, Settings};
 use cli::Args;
 use nodes::Nodes;
-use overlaps::Overlaps;
 use reference::Reference;
 
 const PAF_MAPQ: u32 = 255;
@@ -175,7 +173,7 @@ struct Run {
     args: Args,
     started: Instant,
     nodes: Nodes,
-    overlaps: Overlaps,
+    overlap_warned: bool,
     reference: Reference,
     converter: Converter,
     wanted: Option<HashSet<Vec<u8>>>,
@@ -237,7 +235,20 @@ impl Run {
             || self.wanted.as_ref().is_none_or(|w| w.contains(name))
     }
 
-    fn line(&mut self, line: &[u8], number: u64) -> Result<(), String> {
+    // Segments are joined whole, so the bases two of them share count twice.
+    fn warn_of_overlap(&mut self, line: &[u8]) {
+        let cigar = line.split(|&b| b == b'\t').nth(5).unwrap_or_default();
+        if cigar.iter().any(|b| matches!(b, b'1'..=b'9')) {
+            self.overlap_warned = true;
+            eprintln!(
+                "warning: this graph has L lines that overlap their segments, the first by {}. \
+                 Segments are joined whole, so coordinates are wrong after any such link a path uses",
+                String::from_utf8_lossy(cigar)
+            );
+        }
+    }
+
+    fn line(&mut self, line: &[u8]) -> Result<(), String> {
         let mut fields = line.split(|&b| b == b'\t');
         match fields.next() {
             Some(b"S") => {
@@ -256,26 +267,19 @@ impl Run {
                     let end = bound(next_field(&mut fields, line)?)?;
                     self.nodes
                         .walk_steps(next_field(&mut fields, line)?, &mut self.steps)?;
-                    self.overlaps.walk(&self.steps, &self.nodes, &name, number);
                     self.walk(name, contig, start, end)?;
                 }
             }
             Some(b"P") => {
                 let path = path_name(next_field(&mut fields, line)?);
                 if self.wants(&path.name) {
-                    let segments = next_field(&mut fields, line)?;
-                    self.nodes.path_steps(segments, &mut self.steps)?;
-                    self.overlaps
-                        .walk(&self.steps, &self.nodes, &path.name, number);
-                    if let Some(cigars) = fields.next() {
-                        self.overlaps.path(cigars, segments, &self.steps, number);
-                    }
+                    self.nodes
+                        .path_steps(next_field(&mut fields, line)?, &mut self.steps)?;
                     self.walk(path.name, &path.contig, path.start, 0)?;
                 }
             }
-            Some(b"L") if !self.overlaps.blunt_link(line) => {
-                let aligned = !self.converter.queries.is_empty();
-                self.overlaps.link(line, number, aligned, &self.nodes);
+            Some(b"L") if !self.overlap_warned && !line.ends_with(b"\t0M") => {
+                self.warn_of_overlap(line);
             }
             _ => {}
         }
@@ -407,7 +411,7 @@ fn run(args: Args) -> Result<(), String> {
         args,
         started,
         nodes: Nodes::new(),
-        overlaps: Overlaps::default(),
+        overlap_warned: false,
         reference: Reference::default(),
         converter: Converter::new(settings),
         wanted,
@@ -416,7 +420,6 @@ fn run(args: Args) -> Result<(), String> {
         steps: Vec::new(),
     };
     let mut consumed: u64 = 0;
-    let mut number: u64 = 0;
     let mut line = Vec::with_capacity(1 << 20);
     loop {
         line.clear();
@@ -431,8 +434,7 @@ fn run(args: Args) -> Result<(), String> {
             .iter()
             .rposition(|b| !matches!(b, b'\n' | b'\r'))
             .map_or(0, |last| last + 1);
-        number += 1;
-        run.line(&line[..end], number)?;
+        run.line(&line[..end])?;
     }
     let reference_name = String::from_utf8_lossy(&run.args.reference).into_owned();
     if run.reference.walks.is_empty() {
@@ -459,13 +461,6 @@ fn run(args: Args) -> Result<(), String> {
             }
         ));
     }
-    run.overlaps.finish(
-        &run.nodes,
-        &run.reference,
-        run.held
-            .iter()
-            .map(|held| (held.name.as_slice(), held.steps.as_slice())),
-    )?;
     for held in std::mem::take(&mut run.held) {
         let walk = QueryWalk {
             name: &held.name,

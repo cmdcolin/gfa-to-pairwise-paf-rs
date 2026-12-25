@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use crate::names::Names;
 use crate::nodes::Nodes;
@@ -93,27 +93,6 @@ impl Reference {
             &[]
         };
         std::iter::once(first & !NODE_EXTRA).chain(extra.iter().copied())
-    }
-
-    // Whether a reference walk steps between two segment ends (slot times 2,
-    // plus 1 for the segment's end).
-    pub fn joins(&self, a: usize, b: usize) -> bool {
-        // ranks of the steps that leave (or enter) through an end
-        let ranks = |end: usize, leaving: bool| {
-            let first = self.pos.get(end / 2).copied().unwrap_or(0);
-            let reversed = u32::from((end % 2 == 1) != leaving);
-            (first != 0)
-                .then(|| self.occurrences(end / 2, first))
-                .into_iter()
-                .flatten()
-                .filter(move |packed| packed & 1 == reversed)
-                .map(|packed| (packed >> 2) as usize - 1)
-        };
-        [(a, b), (b, a)].into_iter().any(|(from, to)| {
-            let next: HashSet<_> = ranks(to, false).collect();
-            ranks(from, true)
-                .any(|rank| next.contains(&(rank + 1)) && self.walk_of(rank).hi > rank + 1)
-        })
     }
 
     pub fn walk_of(&self, rank: usize) -> &Walk {
